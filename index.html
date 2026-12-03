@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>笑声模仿相似度挑战</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  body { background: #fff5f8; color: #333; text-align: center; padding: 24px; min-height: 100vh; }
+  .container { max-width: 420px; margin: 0 auto; }
+  h1 { font-size: 24px; margin-bottom: 12px; }
+  .tip { color: #666; font-size: 14px; margin-bottom: 20px; line-height: 1.6; }
+  button { padding: 14px 24px; border: none; border-radius: 999px; font-size: 16px; margin: 8px; cursor: pointer; }
+  .btn-primary { background: #ff6b9d; color: #fff; }
+  .btn-secondary { background: #fff; color: #ff6b9d; border: 1px solid #ff6b9d; }
+  button:disabled { background: #ccc; color: #fff; cursor: not-allowed; border: none; }
+  .result-box { margin-top: 24px; }
+  .status { color: #666; font-size: 15px; min-height: 22px; }
+  .score { font-size: 48px; font-weight: bold; color: #ff4477; margin: 12px 0; }
+  #previewImg { max-width: 280px; border-radius: 16px; margin-top: 10px; display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>笑声模仿相似度挑战</h1>
+  <div class="tip">
+    先点「播放参考笑声」，再点「开始录制」跟着笑，最长 10 秒。<br>
+    所有音频只在本地浏览器运算，不会上传。
+  </div>
+
+  <!-- 参考音频：与 index.html 同目录，文件名保持一致 -->
+  <audio id="refAudio" src="reference.mp3" preload="auto"></audio>
+
+  <div>
+    <button id="playRefBtn" class="btn-secondary">播放参考笑声</button>
+    <button id="recordBtn" class="btn-primary">开始录制</button>
+  </div>
+
+  <div class="result-box">
+    <div class="status" id="status">等待录制</div>
+    <div class="score" id="scoreText"></div>
+    <img id="previewImg" alt="结果图">
+  </div>
+</div>
+
+<!-- Meyda：本地提取声音特征 -->
+<script src="https://fastly.jsdelivr.net/npm/meyda@5.6.0/dist/meyda.min.js"></script>
+<script>
+const refAudioEl = document.getElementById('refAudio');
+const playRefBtn = document.getElementById('playRefBtn');
+const recordBtn = document.getElementById('recordBtn');
+const statusEl = document.getElementById('status');
+const scoreText = document.getElementById('scoreText');
+const previewImg = document.getElementById('previewImg');
+
+// 三张结果图：与 index.html 同目录，文件名保持一致
+const IMG_HIGH = "high.jpg";  // ≥85 分
+const IMG_MID  = "mid.jpg";   // 50~84 分
+const IMG_LOW  = "low.jpg";   // <50 分
+
+const MAX_REC_SEC = 10;
+let refMfccMean = null;
+let isRecording = false;
+let recorder = null;
+let stream = null;
+
+// 把二维 MFCC 列表求均值
+function average2d(arr2d) {
+  const len = arr2d.length;
+  if (!len) return null;
+  const out = new Array(arr2d[0].length).fill(0);
+  arr2d.forEach(row => row.forEach((v, i) => out[i] += v / len));
+  return out;
+}
+
+// 从音频缓冲提取平均 MFCC
+function extractMfccMean(audioBuffer) {
+  const chData = audioBuffer.getChannelData(0);
+  const hop = 512;
+  const mfccList = [];
+  for (let i = 0; i + hop <= chData.length; i += hop) {
+    const slice = chData.slice(i, i + hop);
+    const ft = Meyda.extract(["mfcc"], slice);
+    if (ft && ft.mfcc) mfccList.push(ft.mfcc);
+  }
+  return average2d(mfccList);
+}
+
+// 余弦相似度 0~1
+function cosSim(a, b) {
+  let dot = 0, ma = 0, mb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    ma += a[i] * a[i];
+    mb += b[i] * b[i];
+  }
+  if (ma === 0 || mb === 0) return 0;
+  return dot / (Math.sqrt(ma) * Math.sqrt(mb));
+}
+
+// 加载参考音频并预提取特征
+async function loadReference() {
+  const ctx = new AudioContext();
+  const resp = await fetch(refAudioEl.src);
+  const ab = await resp.arrayBuffer();
+  const buf = await ctx.decodeAudioData(ab);
+  refMfccMean = extractMfccMean(buf);
+}
+
+playRefBtn.onclick = () => refAudioEl.play();
+
+recordBtn.onclick = async () => {
+  if (isRecording) return;
+
+  try {
+    if (!refMfccMean) {
+      statusEl.innerText = "正在加载参考音频…";
+      await loadReference();
+    }
+  } catch (err) {
+    statusEl.innerText = "参考音频加载失败，请检查 reference.mp3";
+    return;
+  }
+
+  statusEl.innerText = "🎙️ 录制中…（最多 10 秒）";
+  recordBtn.disabled = true;
+  isRecording = true;
+  scoreText.innerText = "";
+  previewImg.style.display = "none";
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    statusEl.innerText = "麦克风权限被拒绝，请允许后重试";
+    recordBtn.disabled = false;
+    isRecording = false;
+    return;
+  }
+
+  recorder = new MediaRecorder(stream);
+  const chunks = [];
+  recorder.ondataavailable = e => chunks.push(e.data);
+
+  recorder.onstop = async () => {
+    isRecording = false;
+    recordBtn.disabled = false;
+    stream.getTracks().forEach(t => t.stop());
+
+    const blob = new Blob(chunks, { type: "audio/webm" });
+    const ctx = new AudioContext();
+    const ab = await blob.arrayBuffer();
+    const buf = await ctx.decodeAudioData(ab);
+    const userMfcc = extractMfccMean(buf);
+
+    if (!userMfcc) {
+      statusEl.innerText = "❌ 没有检测到声音，请再试一次";
+      return;
+    }
+
+    const sim = cosSim(refMfccMean, userMfcc);
+    const score = Math.min(100, Math.max(0, sim * 100));
+    scoreText.innerText = score.toFixed(1) + " %";
+    statusEl.innerText = "✨ 相似度结果";
+
+    if (score >= 85) previewImg.src = IMG_HIGH;
+    else if (score >= 50) previewImg.src = IMG_MID;
+    else previewImg.src = IMG_LOW;
+    previewImg.style.display = "block";
+  };
+
+  recorder.start();
+  setTimeout(() => {
+    if (recorder.state === "recording") recorder.stop();
+  }, MAX_REC_SEC * 1000);
+};
+</script>
+</body>
+</html>

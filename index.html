@@ -29,7 +29,7 @@
   </div>
 
   <!-- 参考音频：与 index.html 同目录，文件名保持一致 -->
-  <audio id="refAudio" src="reference.mp3" preload="auto"></audio>
+  <audio id="refAudio" src="reference" preload="auto"></audio>
 
   <div>
     <button id="playRefBtn" class="btn-secondary">播放参考笑声</button>
@@ -101,7 +101,7 @@ function cosSim(a, b) {
 // 加载参考音频并预提取特征
 async function loadReference() {
   const ctx = new AudioContext();
-  const url = "./reference.mp3";
+  const url = "./reference";
   const resp = await fetch(url);
   if (!resp.ok) throw new Error("fetch failed " + resp.status);
   const ab = await resp.arrayBuffer();

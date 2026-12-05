@@ -187,58 +187,6 @@ recordBtn.onclick = async () => {
     if (recorder.state === "recording") recorder.stop();
   }, MAX_REC_SEC * 1000);
 };
-
-  statusEl.innerText = "🎙️ 录制中…（最多 10 秒）";
-  recordBtn.disabled = true;
-  isRecording = true;
-  scoreText.innerText = "";
-  previewImg.style.display = "none";
-
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (err) {
-    statusEl.innerText = "麦克风权限被拒绝，请允许后重试";
-    recordBtn.disabled = false;
-    isRecording = false;
-    return;
-  }
-
-  recorder = new MediaRecorder(stream);
-  const chunks = [];
-  recorder.ondataavailable = e => chunks.push(e.data);
-
-  recorder.onstop = async () => {
-    isRecording = false;
-    recordBtn.disabled = false;
-    stream.getTracks().forEach(t => t.stop());
-
-    const blob = new Blob(chunks, { type: "audio/webm" });
-    const ctx = new AudioContext();
-    const ab = await blob.arrayBuffer();
-    const buf = await ctx.decodeAudioData(ab);
-    const userMfcc = extractMfccMean(buf);
-
-    if (!userMfcc) {
-      statusEl.innerText = "❌ 没有检测到声音，请再试一次";
-      return;
-    }
-
-    const sim = cosSim(refMfccMean, userMfcc);
-    const score = Math.min(100, Math.max(0, sim * 100));
-    scoreText.innerText = score.toFixed(1) + " %";
-    statusEl.innerText = "✨ 相似度结果";
-
-    if (score >= 85) previewImg.src = IMG_HIGH;
-    else if (score >= 50) previewImg.src = IMG_MID;
-    else previewImg.src = IMG_LOW;
-    previewImg.style.display = "block";
-  };
-
-  recorder.start();
-  setTimeout(() => {
-    if (recorder.state === "recording") recorder.stop();
-  }, MAX_REC_SEC * 1000);
-};
 </script>
 </body>
 </html>

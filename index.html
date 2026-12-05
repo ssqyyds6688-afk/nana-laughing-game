@@ -101,7 +101,7 @@ function cosSim(a, b) {
 // 加载参考音频并预提取特征
 async function loadReference() {
   const ctx = new AudioContext();
-  const url = "./reference.mp3";
+ const url = "reference.mp3";
   const resp = await fetch(url);
   if (!resp.ok) throw new Error("fetch failed " + resp.status);
   const ab = await resp.arrayBuffer();

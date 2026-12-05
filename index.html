@@ -111,17 +111,82 @@ async function loadReference() {
 playRefBtn.onclick = () => refAudioEl.play();
 
 recordBtn.onclick = async () => {
-  if (isRecording) return;
+  // 1. 如果当前正在录制，点击按钮 = 停止录制
+  if (isRecording) {
+    if (recorder && recorder.state === "recording") {
+      recorder.stop(); // 停止会触发下面定义的 recorder.onstop 事件
+    }
+    return; // 直接返回，不再执行下面的“开始录制”逻辑
+  }
 
+  // 2. 以下是开始录制的逻辑
   try {
     if (!refMfccMean) {
       statusEl.innerText = "正在加载参考音频…";
       await loadReference();
     }
   } catch (err) {
+    console.error("loadReference 失败:", err);
     statusEl.innerText = "参考音频加载失败，请检查 reference.mp3";
     return;
   }
+
+  statusEl.innerText = "🎙️ 录制中…（点击按钮提前结束，最长 10 秒）";
+  recordBtn.disabled = true;
+  isRecording = true;
+  scoreText.innerText = "";
+  previewImg.style.display = "none";
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    statusEl.innerText = "麦克风权限被拒绝，请允许后重试";
+    recordBtn.disabled = false;
+    isRecording = false;
+    return;
+  }
+
+  recorder = new MediaRecorder(stream);
+  const chunks = [];
+  recorder.ondataavailable = e => chunks.push(e.data);
+
+  recorder.onstop = async () => {
+    isRecording = false;
+    recordBtn.disabled = false;
+    recordBtn.innerText = "开始录制"; // 🔥 恢复按钮文字
+    stream.getTracks().forEach(t => t.stop());
+
+    const blob = new Blob(chunks, { type: "audio/webm" });
+    const ctx = new AudioContext();
+    const ab = await blob.arrayBuffer();
+    const buf = await ctx.decodeAudioData(ab);
+    const userMfcc = extractMfccMean(buf);
+
+    if (!userMfcc) {
+      statusEl.innerText = "❌ 没有检测到声音，请再试一次";
+      return;
+    }
+
+    const sim = cosSim(refMfccMean, userMfcc);
+    const score = Math.min(100, Math.max(0, sim * 100));
+    scoreText.innerText = score.toFixed(1) + " %";
+    statusEl.innerText = "✨ 相似度结果";
+
+    if (score >= 85) previewImg.src = IMG_HIGH;
+    else if (score >= 50) previewImg.src = IMG_MID;
+    else previewImg.src = IMG_LOW;
+    previewImg.style.display = "block";
+  };
+
+  recorder.start();
+  recordBtn.innerText = "停止录制"; // 🔥 录制时改变按钮文字
+  recordBtn.disabled = false; // 🔥 保持按钮可点击，用来手动停止
+
+  // 保留 10 秒自动停止的保险
+  setTimeout(() => {
+    if (recorder.state === "recording") recorder.stop();
+  }, MAX_REC_SEC * 1000);
+};
 
   statusEl.innerText = "🎙️ 录制中…（最多 10 秒）";
   recordBtn.disabled = true;
